@@ -2,7 +2,7 @@
   "name": "delphisense",
   "displayName": "DelphiSense — Delphi Code Review",
   "description": "Free, lightweight code-review and static-analysis extension for Embarcadero Delphi / Object Pascal. Works on any Delphi version. Generates professional HTML review reports.",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "publisher": "AvijitKumarTewary",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -25,6 +25,7 @@
   ],
   "activationEvents": [
     "onLanguage:pascal",
+    "onCommand:delphisense.analyzeSelection",
     "onCommand:delphisense.analyzeFile",
     "onCommand:delphisense.analyzeFolder",
     "onCommand:delphisense.analyzeWorkspace",
@@ -52,27 +53,27 @@
     "commands": [
       {
         "command": "delphisense.analyzeSelection",
-        "title": "DelphiSense: Analyze Selected Lines",
+        "title": "Analyze Selected Lines",
         "category": "DelphiSense"
       },
       {
         "command": "delphisense.analyzeFile",
-        "title": "DelphiSense: Analyze Current File",
+        "title": "Analyze Current File",
         "category": "DelphiSense"
       },
       {
         "command": "delphisense.analyzeFolder",
-        "title": "DelphiSense: Analyze Folder...",
+        "title": "Analyze Folder...",
         "category": "DelphiSense"
       },
       {
         "command": "delphisense.analyzeDpr",
-        "title": "DelphiSense: Analyze Project (.dpr/.dpk)...",
+        "title": "Analyze Project (.dpr/.dpk)...",
         "category": "DelphiSense"
       },
       {
         "command": "delphisense.analyzeWorkspace",
-        "title": "DelphiSense: Analyze Workspace",
+        "title": "Analyze Workspace",
         "category": "DelphiSense"
       }
     ],
