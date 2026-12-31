@@ -146,7 +146,7 @@
         "delphisense.rules.unusedUses": {
           "type": "boolean",
           "default": true,
-          "description": "Enable rule: Unused Uses (Flags units in uses clause that are not referenced)."
+          "description": "Enable rule: Unused Uses (Flags project units in uses clause that are not used)."
         },
         "delphisense.rules.longMethod": {
           "type": "boolean",
@@ -228,7 +228,7 @@
               "redundantBooleanComparison"
             ],
             "enumDescriptions": [
-              "Flags units in uses clause that are not referenced.",
+              "Flags project units in uses clause that are not used.",
               "Flags procedure/function bodies exceeding line limits.",
               "Flags empty except or finally blocks.",
               "Flags TODO, FIXME, XXX comments.",

@@ -59,6 +59,20 @@ describe('analyzeFiles', () => {
     expect(warn).toHaveBeenCalledOnce();
   });
 
+  it('checks uses against project sources and leaves other units alone', () => {
+    const lib = (name: string, extra = '') =>
+      write(`${name}.pas`, `unit ${name};\ninterface\nprocedure ${name}Go;\nimplementation\n${extra}\nend.`);
+    lib('Used');
+    lib('Idle');
+    lib('SideEffects', 'initialization');
+    const main = write(
+      'Main.pas',
+      'unit Main;\ninterface\nuses System.SysUtils, Used, Idle, SideEffects;\nimplementation\ninitialization\n  UsedGo;\nend.'
+    );
+    const { findings } = analyzeFiles([main], { config: DEFAULT_CONFIG });
+    expect(findings.map((f) => f.message)).toEqual(["Unit 'Idle' is listed in uses but does not appear to be used."]);
+  });
+
   it('runs custom rules, which can be disabled like built-in ones', () => {
     const file = write('a.pas', "x;\n  ShowMessage('hi');");
     const customRulesFilePath = write('rules.json', EXAMPLE_CUSTOM_RULES_FILE);

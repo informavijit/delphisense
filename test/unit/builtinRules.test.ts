@@ -3,18 +3,18 @@ import { BUILTIN_RULES } from '../../src/engine/ruleEngine';
 import { linesFlagged, proc, runRule } from '../helpers';
 
 describe('unusedUses', () => {
-  const source = (body: string) => `unit U;\ninterface\nuses\n  System.Math, Helpers;\nimplementation\n${body}\nend.`;
+  const source = (body: string) => `unit U;\ninterface\nuses\n  System.SysUtils, Helpers;\nimplementation\n${body}\nend.`;
 
-  it('flags units whose name never appears again', () => {
-    const findings = runRule('unusedUses', source('x := Math.Max(1, 2);'));
+  it('flags a project unit when nothing it declares is used', () => {
+    const findings = runRule('unusedUses', source('Value := 1; // Red'));
     expect(findings.map((f) => f.message)).toEqual([
       "Unit 'Helpers' is listed in uses but does not appear to be used.",
     ]);
     expect(findings[0].line).toBe(3); // reported on the `uses` line
   });
 
-  it('accepts units that are referenced', () => {
-    expect(runRule('unusedUses', source('x := Math.Max(1, 2); Helpers.Go;'))).toEqual([]);
+  it.each(['c := red;', 's := Trim2(s);', 'Helpers.Go;', 'x: TColor;'])('accepts a unit used by %s', (body) => {
+    expect(runRule('unusedUses', source(body))).toEqual([]);
   });
 });
 
@@ -29,6 +29,17 @@ describe('longMethod', () => {
   it('honours the configured maximum and names the method', () => {
     const [finding] = runRule('longMethod', body(5), { longMethodMaxLines: 6 });
     expect(finding.message).toContain("Procedure 'TFoo.Run' body is 7 lines (max recommended: 6)");
+  });
+
+  it('measures class methods', () => {
+    expect(linesFlagged('longMethod', `class ${body(59)}`)).toEqual([1]);
+  });
+
+  it('measures the outer routine without its nested routine', () => {
+    const source = (n: number) =>
+      ['procedure Outer;', '  procedure Inner;', '  begin', '  end;', 'begin', ...Array(n).fill('Work;'), 'end;'].join('\n');
+    expect(linesFlagged('longMethod', source(58))).toEqual([]);
+    expect(linesFlagged('longMethod', source(59))).toEqual([1]);
   });
 });
 
@@ -46,6 +57,10 @@ describe('emptyExceptFinally', () => {
   it('accepts blocks with statements', () => {
     expect(linesFlagged('emptyExceptFinally', proc('try', 'except', '  Log;', 'end;'))).toEqual([]);
     expect(linesFlagged('emptyExceptFinally', proc('try', 'finally', '  List.Free;', 'end;'))).toEqual([]);
+  });
+
+  it('flags an empty block on one line', () => {
+    expect(linesFlagged('emptyExceptFinally', proc('try', '  Work;', 'except end;', 'More;'))).toEqual([5]);
   });
 });
 
@@ -75,6 +90,12 @@ describe('deepNesting', () => {
   it('honours the configured maximum and reports once per routine', () => {
     expect(linesFlagged('deepNesting', nested(4), { deepNestingMaxDepth: 2 })).toEqual([4]);
   });
+
+  it('does not let a try block add or cancel a level', () => {
+    const wrapped = (n: number) => proc('try', 'finally', 'end;', ...Array(n).fill('if A then begin'), ...Array(n).fill('end;'));
+    expect(linesFlagged('deepNesting', wrapped(3))).toEqual([]);
+    expect(linesFlagged('deepNesting', wrapped(4))).toEqual([9]);
+  });
 });
 
 describe('deadCodeAfterExit', () => {
@@ -88,6 +109,21 @@ describe('deadCodeAfterExit', () => {
 
   it('accepts a guard clause on one line', () => {
     expect(linesFlagged('deadCodeAfterExit', proc('if A then Exit;', 'Work;'))).toEqual([]);
+  });
+
+  it.each(['if A then', 'if A then Foo else', 'for x in List do', 'on E: Exception do', '1:', 'if A then // why'])(
+    'accepts Exit on the line after %s',
+    (line) => {
+      expect(linesFlagged('deadCodeAfterExit', proc(line, '  Exit;', 'Work;'))).toEqual([]);
+    }
+  );
+
+  it('still flags a statement after Exit inside a conditional block', () => {
+    expect(linesFlagged('deadCodeAfterExit', proc('if A then', 'begin', '  Exit;', '  Work;', 'end;'))).toEqual([6]);
+  });
+
+  it('accepts code after a conditionally compiled Exit', () => {
+    expect(linesFlagged('deadCodeAfterExit', proc('{$IFDEF DEMO}', 'Exit;', '{$ENDIF}', 'Work;'))).toEqual([]);
   });
 });
 
@@ -118,6 +154,10 @@ describe('resourceLeakMissingTryFinally', () => {
 
   it('flags a try..finally that frees something else', () => {
     expect(linesFlagged(rule, proc('List := TStringList.Create;', 'try', 'finally', 'Other.Free;', 'end;'))).toEqual([3]);
+  });
+
+  it('accepts a function that returns the object it creates', () => {
+    expect(linesFlagged(rule, 'function Make: TList;\nbegin\n  Result := TList.Create;\nend;')).toEqual([]);
   });
 });
 
@@ -150,6 +190,22 @@ describe('hardcodedSecrets', () => {
   it.each(['DBPassword := ReadPassword;', "DBPassword := '';", "// DBPassword := 'example';"])('accepts %s', (line) => {
     expect(linesFlagged('hardcodedSecrets', line)).toEqual([]);
   });
+
+  it.each(["  DB_PASSWORD = 'example';", "const API_KEY: string = 'example';", "procedure P(Password: string = 'example');"])(
+    'flags the declaration %s',
+    (line) => {
+      expect(linesFlagged('hardcodedSecrets', line)).toEqual([1]);
+    }
+  );
+
+  it.each([
+    'if Password = ConfirmPassword then',
+    "  SInvalidPassword = 'Wrong password';",
+    "  PasswordLabel = 'Password';",
+    "{ DBPassword := 'example'; }",
+  ])('does not flag %s', (line) => {
+    expect(linesFlagged('hardcodedSecrets', line)).toEqual([]);
+  });
 });
 
 describe('tooManyParameters', () => {
@@ -157,6 +213,11 @@ describe('tooManyParameters', () => {
     expect(linesFlagged('tooManyParameters', 'procedure P(A, B, C: Integer; const D, E: string);')).toEqual([]);
     const [finding] = runRule('tooManyParameters', 'procedure P(A, B, C: Integer; const D, E, F: string);');
     expect(finding.message).toContain('Routine header has 6 parameters');
+  });
+
+  it('reads headers that span lines, and class methods', () => {
+    const source = 'x;\n\nclass procedure TFoo.P(A, B, C: Integer; // first; half\n  D, E, F: Integer);';
+    expect(linesFlagged('tooManyParameters', source)).toEqual([3]);
   });
 });
 
@@ -188,12 +249,23 @@ describe('redundantBooleanComparison', () => {
   it.each(['if A then', 'A := True;', '// if A = True then'])('accepts %s', (line) => {
     expect(linesFlagged('redundantBooleanComparison', line)).toEqual([]);
   });
+
+  it.each(['procedure P(A: Boolean = False; B: Boolean = True);', '  DebugMode = True;', '  Posix = {$IFDEF X} False {$ELSE} True {$ENDIF};', 'const A = True; B = False;', 'var A: Boolean = True;'])(
+    'accepts the declaration %s',
+    (line) => {
+      expect(linesFlagged('redundantBooleanComparison', line)).toEqual([]);
+    }
+  );
+
+  it('still flags a comparison in an assignment', () => {
+    expect(linesFlagged('redundantBooleanComparison', 'Ok := A = True;')).toEqual([1]);
+  });
 });
 
 describe('every built-in rule', () => {
   // One snippet that triggers each rule, so a new rule without one fails here.
   const triggers: Record<string, string> = {
-    unusedUses: 'uses Helpers;',
+    unusedUses: 'interface\nuses Helpers;',
     longMethod: proc(...Array(60).fill('Work;')),
     emptyExceptFinally: 'except\nend;',
     todoComment: '// TODO',
