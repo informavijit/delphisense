@@ -13,7 +13,7 @@ describe('unusedUses', () => {
     expect(findings[0].line).toBe(3); // reported on the `uses` line
   });
 
-  it.each(['c := red;', 's := Trim2(s);', 'Helpers.Go;', 'x: TColor;'])('accepts a unit used by %s', (body) => {
+  it.each(['c := red;', 's := Trim2(s);', 'Helpers.Go;', 'x: TColor;', '[Marker]'])('accepts a unit used by %s', (body) => {
     expect(runRule('unusedUses', source(body))).toEqual([]);
   });
 });
@@ -76,6 +76,14 @@ describe('todoComment', () => {
 
   it('ignores markers in strings, code and longer words', () => {
     expect(linesFlagged('todoComment', "s := '// TODO';\nTodo := 1;\n// TodoList is a class")).toEqual([]);
+  });
+
+  it('accepts other cases of TODO and FIXME at the start or before a colon', () => {
+    expect(linesFlagged('todoComment', '// todo tidy up\n// later, fixme: x\n{ Todo -oMe : y }')).toEqual([1, 2, 3]);
+  });
+
+  it('ignores placeholders and ordinary words', () => {
+    expect(linesFlagged('todoComment', '// where xxx is a number\n// a hack is not needed\n// guarda todo el texto')).toEqual([]);
   });
 });
 
@@ -160,6 +168,58 @@ describe('resourceLeakMissingTryFinally', () => {
     expect(linesFlagged(rule, 'function Make: TList;\nbegin\n  Result := TList.Create;\nend;')).toEqual([]);
   });
 
+  describe('objects something else is responsible for', () => {
+    const inProc = (declarations: string, ...body: string[]) =>
+      ['procedure TFoo.Run(out AOut: TBar);', declarations, 'begin', ...body, 'end;'].join('\n');
+
+    it.each([
+      ['added to a list', ['Item := TBar.Create;', "Item.Name := 'x';", 'FItems.Add(Item);']],
+      ['added through a cast', ['Item := TBar.Create;', 'FItems.AddObject(Name, TObject(Item));']],
+      ['added inside a new object', ['Item := TBar.Create;', 'FItems.Add(TWrapper.Create(1, Item));']],
+      ['appended to an array', ['Item := TBar.Create;', 'FItems := FItems + [Item];']],
+      ['assigned to a property', ['Item := TBar.Create;', 'Other.Child := Item;']],
+      ['created into a property', ['Other.Child := TBar.Create;']],
+      ['returned with Exit', ['Item := TBar.Create;', 'Exit(Item);']],
+      ['returned through an out parameter', ['AOut := TBar.Create;']],
+      ['given an owner', ['Item := TBar.Create(Self);']],
+      ['given a parent control', ['Item := TBar.Create(Form);', 'Item.Parent := Form;']],
+      ['a thread that frees itself', ['Item := TBar.Create(True);', 'Item.FreeOnTerminate := True;']],
+      ['only in a comment', ['// Item := TBar.Create;']],
+    ])('accepts an object that is %s', (_, body) => {
+      expect(linesFlagged(rule, inProc('var Item: TBar;', ...body))).toEqual([]);
+    });
+
+    it('accepts interface references', () => {
+      expect(linesFlagged(rule, inProc('var Item: IBar;', 'Item := TBar.Create;'))).toEqual([]);
+      expect(linesFlagged(rule, inProc('', 'var Item: IBar := TBar.Create;'))).toEqual([]);
+    });
+
+    it('accepts records from the RTL, this unit and a used unit', () => {
+      expect(linesFlagged(rule, inProc('', 'F := TFormatSettings.Create;'))).toEqual([]);
+      expect(linesFlagged(rule, `type\n  TBar = record\n  end;\n${inProc('', 'F := TBar.Create(1);')}`)).toEqual([]);
+      expect(linesFlagged(rule, `uses Helpers;\n${inProc('', 'F := TSpan.Create(1);')}`)).toEqual([]);
+    });
+
+    it('accepts a finally that is far away, or that encloses the creation', () => {
+      const work = Array(40).fill('Work;');
+      expect(linesFlagged(rule, inProc('', 'Item := TBar.Create;', 'try', ...work, 'finally', 'Item.Free;', 'end;'))).toEqual([]);
+      expect(
+        linesFlagged(rule, inProc('', 'Item := nil;', 'try', 'Item := TBar.Create;', 'finally', 'Item.Free;', 'end;'))
+      ).toEqual([]);
+    });
+
+    it.each([
+      ['only passed to a call that uses it', ['Item := TBar.Create;', 'Print(Item);']],
+      ['wrapped by another local object', ['Item := TBar.Create;', 'Reader := TReader.Create(Item);']],
+      ['used as an index', ['Item := TBar.Create;', 'Other.Child := Map[Item];']],
+      ['read, not stored', ['Item := TBar.Create;', 'FItems.Add(Item.Name);']],
+      ['replaced before it is stored', ['Item := TBar.Create;', 'Item := TBaz.Create;', 'FItems.Add(Item);']],
+      ['freed without a try', ['Item := TBar.Create;', 'Work;', 'Item.Free;']],
+    ])('still flags an object that is %s', (_, body) => {
+      expect(linesFlagged(rule, inProc('var Item: TBar;', ...body))[0]).toBe(4);
+    });
+  });
+
   describe('fields', () => {
     const inClass = (create: string[], destroy: string[]) =>
       [...create, 'begin', '  FList := TStringList.Create;', 'end;', ...destroy].join('\n');
@@ -176,6 +236,17 @@ describe('resourceLeakMissingTryFinally', () => {
     it('accepts a field freed in an OnDestroy handler', () => {
       const destroy = ['procedure TForm1.FormDestroy(Sender: TObject);', 'begin', '  FList.Free;', 'end;'];
       expect(linesFlagged(rule, inClass(['procedure TForm1.FormCreate(Sender: TObject);'], destroy))).toEqual([]);
+    });
+
+    it('accepts a field freed in a method the destructor calls', () => {
+      const destroy = [...destructorWith('Clear;'), 'procedure TFoo.Clear;', 'begin', '  FreeAndNil(FList);', 'end;'];
+      expect(linesFlagged(rule, inClass(constructorOf('TFoo'), destroy))).toEqual([]);
+    });
+
+    it('accepts a unit variable freed in the finalization section', () => {
+      const source = 'procedure Init;\nbegin\n  GList := TStringList.Create;\nend;\n';
+      expect(linesFlagged(rule, source)).toEqual([3]);
+      expect(linesFlagged(rule, `${source}initialization\nfinalization\n  GList.Free;\nend.`)).toEqual([]);
     });
 
     it('matches generic classes', () => {
@@ -239,6 +310,16 @@ describe('hardcodedSecrets', () => {
     "  PasswordLabel = 'Password';",
     "{ DBPassword := 'example'; }",
   ])('does not flag %s', (line) => {
+    expect(linesFlagged('hardcodedSecrets', line)).toEqual([]);
+  });
+
+  it.each([
+    "Options.APIKeyHeaderName := 'X-API-Key';",
+    "Password := '***';",
+    "Conn := 'Server=x;Password=%s;';",
+    "Sql := 'UPDATE u SET password = :pwd WHERE id = 1';",
+    "Log := 'user=x&password=***&page=2';",
+  ])('does not flag the name or placeholder in %s', (line) => {
     expect(linesFlagged('hardcodedSecrets', line)).toEqual([]);
   });
 });

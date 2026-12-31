@@ -23,9 +23,9 @@ It ships as a single, self-contained VS Code extension: no external services, no
 | `emptyExceptFinally` | An empty `except` (silently swallowed exception) or empty `finally` block |
 | `deadCodeAfterExit` | A statement that can never execute after `Exit`/`raise`/`Abort` |
 | `deepNesting` | Control-flow nesting deeper than the configured max (default 4) |
-| `todoComment` | `TODO` / `FIXME` / `HACK` / `XXX` markers in comments |
+| `todoComment` | `TODO` / `FIXME` / `HACK` / `XXX` markers in comments (`HACK` and `XXX` in capitals only) |
 | `longLine` | Lines longer than the configured max (default 120 chars) |
-| `resourceLeakMissingTryFinally` | An object created in a routine without a `try..finally` that frees it, unless it is a field the class frees when destroyed |
+| `resourceLeakMissingTryFinally` | An object created in a routine without a `try..finally` that frees it, unless something else is responsible for it, such as an owner, a list or another method of the class |
 | `sqlInjection` | SQL text (`SQL.Text`, `SQL.Add`, `CommandText`, `QueryText`) built by concatenating strings with `+` |
 | `hardcodedSecrets` | Passwords, tokens and API keys written as string literals |
 | `tooManyParameters` | A procedure/function header with more than 5 parameters |
