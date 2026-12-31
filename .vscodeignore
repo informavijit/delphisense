@@ -3,6 +3,7 @@
 src/**
 .gitignore
 tsconfig.json
+vitest.config.ts
 **/*.map
 node_modules/**
 test/**

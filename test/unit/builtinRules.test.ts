@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest';
+import { BUILTIN_RULES } from '../../src/engine/ruleEngine';
+import { linesFlagged, proc, runRule } from '../helpers';
+
+describe('unusedUses', () => {
+  const source = (body: string) => `unit U;\ninterface\nuses\n  System.Math, Helpers;\nimplementation\n${body}\nend.`;
+
+  it('flags units whose name never appears again', () => {
+    const findings = runRule('unusedUses', source('x := Math.Max(1, 2);'));
+    expect(findings.map((f) => f.message)).toEqual([
+      "Unit 'Helpers' is listed in uses but does not appear to be used.",
+    ]);
+    expect(findings[0].line).toBe(3); // reported on the `uses` line
+  });
+
+  it('accepts units that are referenced', () => {
+    expect(runRule('unusedUses', source('x := Math.Max(1, 2); Helpers.Go;'))).toEqual([]);
+  });
+});
+
+describe('longMethod', () => {
+  const body = (n: number) => proc(...Array(n).fill('  Work;'));
+
+  it('counts begin and end, and flags only above the default of 60', () => {
+    expect(linesFlagged('longMethod', body(58))).toEqual([]);
+    expect(linesFlagged('longMethod', body(59))).toEqual([1]);
+  });
+
+  it('honours the configured maximum and names the method', () => {
+    const [finding] = runRule('longMethod', body(5), { longMethodMaxLines: 6 });
+    expect(finding.message).toContain("Procedure 'TFoo.Run' body is 7 lines (max recommended: 6)");
+  });
+});
+
+describe('emptyExceptFinally', () => {
+  it.each(['except', 'finally'])('flags an empty %s block', (keyword) => {
+    const [finding] = runRule('emptyExceptFinally', proc('try', '  Work;', keyword, 'end;'));
+    expect(finding.line).toBe(5);
+    expect(finding.message).toContain(`Empty '${keyword}' block`);
+  });
+
+  it('treats a block holding only a // comment as empty', () => {
+    expect(linesFlagged('emptyExceptFinally', proc('try', 'except', '  // ignore', 'end;'))).toEqual([4]);
+  });
+
+  it('accepts blocks with statements', () => {
+    expect(linesFlagged('emptyExceptFinally', proc('try', 'except', '  Log;', 'end;'))).toEqual([]);
+    expect(linesFlagged('emptyExceptFinally', proc('try', 'finally', '  List.Free;', 'end;'))).toEqual([]);
+  });
+});
+
+describe('todoComment', () => {
+  it.each(['TODO', 'FIXME', 'HACK', 'XXX'])('flags %s', (marker) => {
+    const [finding] = runRule('todoComment', `x := 1; // ${marker}: tidy up`);
+    expect(finding).toMatchObject({ line: 1, column: 9, message: `${marker}: tidy up` });
+  });
+
+  it('reads brace comments', () => {
+    expect(linesFlagged('todoComment', '{ TODO: later }')).toEqual([1]);
+  });
+
+  it('ignores markers in strings, code and longer words', () => {
+    expect(linesFlagged('todoComment', "s := '// TODO';\nTodo := 1;\n// TodoList is a class")).toEqual([]);
+  });
+});
+
+describe('deepNesting', () => {
+  const nested = (n: number) => proc(...Array(n).fill('if A then begin'), ...Array(n).fill('end;'));
+
+  it('counts the routine body as the first level', () => {
+    expect(linesFlagged('deepNesting', nested(3))).toEqual([]);
+    expect(linesFlagged('deepNesting', nested(4))).toEqual([6]);
+  });
+
+  it('honours the configured maximum and reports once per routine', () => {
+    expect(linesFlagged('deepNesting', nested(4), { deepNestingMaxDepth: 2 })).toEqual([4]);
+  });
+});
+
+describe('deadCodeAfterExit', () => {
+  it.each(['Exit;', 'Exit(1);', "raise Exception.Create('x');", 'Abort;'])('flags a statement after %s', (stop) => {
+    expect(linesFlagged('deadCodeAfterExit', proc(stop, '', 'Work;'))).toEqual([5]);
+  });
+
+  it.each(['end;', 'else', 'except', 'finally', 'until Done;'])('accepts %s after Exit', (next) => {
+    expect(linesFlagged('deadCodeAfterExit', `Exit;\n${next}`)).toEqual([]);
+  });
+
+  it('accepts a guard clause on one line', () => {
+    expect(linesFlagged('deadCodeAfterExit', proc('if A then Exit;', 'Work;'))).toEqual([]);
+  });
+});
+
+describe('longLine', () => {
+  it('flags only lines above the default of 120, at the first extra column', () => {
+    const findings = runRule('longLine', `${'x'.repeat(120)}\n${'x'.repeat(121)}`);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ line: 2, column: 121 });
+  });
+
+  it('honours the configured maximum', () => {
+    expect(linesFlagged('longLine', 'x'.repeat(81), { maxLineLength: 80 })).toEqual([1]);
+  });
+});
+
+describe('resourceLeakMissingTryFinally', () => {
+  const rule = 'resourceLeakMissingTryFinally';
+
+  it('flags an object created without try..finally', () => {
+    const [finding] = runRule(rule, proc('List := TStringList.Create;', 'List.Free;'));
+    expect(finding.line).toBe(3);
+    expect(finding.message).toContain("Object 'List'");
+  });
+
+  it.each(['List.Free;', 'FreeAndNil(List);'])('accepts try..finally with %s', (free) => {
+    expect(linesFlagged(rule, proc('List := TStringList.Create;', 'try', 'finally', free, 'end;'))).toEqual([]);
+  });
+
+  it('flags a try..finally that frees something else', () => {
+    expect(linesFlagged(rule, proc('List := TStringList.Create;', 'try', 'finally', 'Other.Free;', 'end;'))).toEqual([3]);
+  });
+});
+
+describe('sqlInjection', () => {
+  it.each([
+    "Query.SQL.Text := 'SELECT * FROM T WHERE N = ' + Edit1.Text;",
+    "Query.SQL.Add('WHERE N = ' + Name);",
+    "Cmd.CommandText := Prefix + ' WHERE 1 = 1';",
+  ])('flags %s', (line) => {
+    expect(linesFlagged('sqlInjection', line)).toEqual([1]);
+  });
+
+  it.each([
+    "Query.SQL.Text := 'SELECT * FROM T WHERE N = :N';",
+    "Label1.Caption := 'Hello ' + Name;",
+  ])('accepts %s', (line) => {
+    expect(linesFlagged('sqlInjection', line)).toEqual([]);
+  });
+});
+
+describe('hardcodedSecrets', () => {
+  it.each([
+    "DBPassword := 'example';",
+    "FApiKey := 'example';",
+    "Conn := 'Server=x;Password=example;';",
+  ])('flags %s', (line) => {
+    expect(linesFlagged('hardcodedSecrets', line)).toEqual([1]);
+  });
+
+  it.each(['DBPassword := ReadPassword;', "DBPassword := '';", "// DBPassword := 'example';"])('accepts %s', (line) => {
+    expect(linesFlagged('hardcodedSecrets', line)).toEqual([]);
+  });
+});
+
+describe('tooManyParameters', () => {
+  it('flags more than five, counting grouped names separately', () => {
+    expect(linesFlagged('tooManyParameters', 'procedure P(A, B, C: Integer; const D, E: string);')).toEqual([]);
+    const [finding] = runRule('tooManyParameters', 'procedure P(A, B, C: Integer; const D, E, F: string);');
+    expect(finding.message).toContain('Routine header has 6 parameters');
+  });
+});
+
+describe('commentedOutCode', () => {
+  it('flags a block of two or more lines once, at its start', () => {
+    expect(linesFlagged('commentedOutCode', 'x;\n// begin\n// Foo := 1;\n// if A then\ny;')).toEqual([2]);
+  });
+
+  it('flags a block that runs to the end of the file', () => {
+    expect(linesFlagged('commentedOutCode', '// begin\n// Foo := 1;')).toEqual([1]);
+  });
+
+  it('accepts a single line and ordinary prose', () => {
+    expect(linesFlagged('commentedOutCode', '// Foo := 1;\nx;\n// Loads the order\n// and saves it.')).toEqual([]);
+  });
+});
+
+describe('redundantBooleanComparison', () => {
+  it.each([
+    ['if A = True then', 'if Expression then'],
+    ['if A <> False then', 'if Expression then'],
+    ['if A = False then', 'if not Expression then'],
+    ['if Check(A) <> True then', 'if not Expression then'],
+  ])('flags %s', (line, suggestion) => {
+    const [finding] = runRule('redundantBooleanComparison', line);
+    expect(finding.message).toContain(`'${suggestion}'`);
+  });
+
+  it.each(['if A then', 'A := True;', '// if A = True then'])('accepts %s', (line) => {
+    expect(linesFlagged('redundantBooleanComparison', line)).toEqual([]);
+  });
+});
+
+describe('every built-in rule', () => {
+  // One snippet that triggers each rule, so a new rule without one fails here.
+  const triggers: Record<string, string> = {
+    unusedUses: 'uses Helpers;',
+    longMethod: proc(...Array(60).fill('Work;')),
+    emptyExceptFinally: 'except\nend;',
+    todoComment: '// TODO',
+    deepNesting: proc('begin begin begin begin', 'end end end end;'),
+    deadCodeAfterExit: 'Exit;\nWork;',
+    longLine: 'x'.repeat(121),
+    resourceLeakMissingTryFinally: proc('List := TStringList.Create;'),
+    sqlInjection: "Q.SQL.Text := 'SELECT ' + Name;",
+    hardcodedSecrets: "Password := 'example';",
+    tooManyParameters: 'procedure P(A, B, C, D, E, F: Integer);',
+    commentedOutCode: '// begin\n// Foo := 1;',
+    redundantBooleanComparison: 'if A = True then',
+  };
+
+  it.each(BUILTIN_RULES.map((r) => [r.id, r] as const))('%s fires, and can be disabled', (id, rule) => {
+    const findings = runRule(id, triggers[id]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ ruleId: id, category: rule.category, severity: rule.defaultSeverity });
+    expect(runRule(id, triggers[id], { disabledRules: [id] })).toEqual([]);
+  });
+});

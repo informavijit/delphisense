@@ -14,7 +14,7 @@ It ships as a single, self-contained VS Code extension: no external services, no
 - **Works on any Delphi version** — the analyzer is a version-agnostic structural scanner, not tied to a specific compiler release. It degrades gracefully on syntax it doesn't fully recognize rather than failing the whole file.
 - **Extensible with your own rules** — drop a `.delphisense/rules.json` file in your workspace to add project-specific pattern checks (e.g. "flag hardcoded connection strings") with no coding required.
 
-## Built-in checks (v0.1)
+## Built-in checks
 
 | Rule | What it flags |
 |---|---|
@@ -25,8 +25,14 @@ It ships as a single, self-contained VS Code extension: no external services, no
 | `deepNesting` | Control-flow nesting deeper than the configured max (default 4) |
 | `todoComment` | `TODO` / `FIXME` / `HACK` / `XXX` markers in comments |
 | `longLine` | Lines longer than the configured max (default 120 chars) |
+| `resourceLeakMissingTryFinally` | An object created in a routine without a `try..finally` that frees it |
+| `sqlInjection` | SQL text (`SQL.Text`, `SQL.Add`, `CommandText`, `QueryText`) built by concatenating strings with `+` |
+| `hardcodedSecrets` | Passwords, tokens and API keys written as string literals |
+| `tooManyParameters` | A procedure/function header with more than 5 parameters |
+| `commentedOutCode` | Two or more consecutive `//` lines that contain Pascal code |
+| `redundantBooleanComparison` | Comparisons with a boolean literal, such as `= True` or `<> False` |
 
-More checks (cyclomatic complexity, cross-references, memory-leak detection) are planned for a future release once the full grammar parser lands — see Roadmap below.
+More checks (cyclomatic complexity, cross-references, deeper memory-leak detection) are planned for a future release once the full grammar parser lands — see Roadmap below.
 
 ## Usage
 
@@ -71,12 +77,21 @@ Each rule is a regular expression run line-by-line — no code execution, so it'
 | `delphisense.longMethod.maxLines` | `60` | Max body lines before `longMethod` fires |
 | `delphisense.deepNesting.maxDepth` | `4` | Max nesting depth before `deepNesting` fires |
 | `delphisense.maxLineLength.max` | `120` | Max line length before `longLine` fires |
+| `delphisense.rules.<ruleId>` | `true` | Turns one built-in rule on or off, e.g. `delphisense.rules.unusedUses` |
 | `delphisense.rules.disabled` | `[]` | Rule IDs to turn off, e.g. `["unusedUses"]` |
 | `delphisense.customRulesPath` | `.delphisense/rules.json` | Workspace-relative path to your custom rules file |
 
 ## How it works
 
 DelphiSense uses a lightweight, single-pass structural scanner rather than a full compiler-grade AST parser. It extracts the structural facts each rule needs — the `uses` clause, routine boundaries, comments — while tolerating unfamiliar syntax gracefully. This is what lets it work uniformly across Delphi 7 through the latest RAD Studio release without version-specific configuration.
+
+## Development
+
+```sh
+npm install
+npm run compile
+npm test
+```
 
 ## Roadmap
 

@@ -258,16 +258,23 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "package": "vsce package"
+    "package": "vsce package",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
     "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^2.32.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
   },
   "directories": {
     "example": "examples"
   },
-  "author": "Avijit Kumar Tewary"
+  "author": "Avijit Kumar Tewary",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/informavijit/delphisense.git"
+  }
 }
