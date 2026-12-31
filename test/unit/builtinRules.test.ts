@@ -159,6 +159,41 @@ describe('resourceLeakMissingTryFinally', () => {
   it('accepts a function that returns the object it creates', () => {
     expect(linesFlagged(rule, 'function Make: TList;\nbegin\n  Result := TList.Create;\nend;')).toEqual([]);
   });
+
+  describe('fields', () => {
+    const inClass = (create: string[], destroy: string[]) =>
+      [...create, 'begin', '  FList := TStringList.Create;', 'end;', ...destroy].join('\n');
+    const constructorOf = (cls: string) => [`constructor ${cls}.Create;`];
+    const destructorWith = (...body: string[]) => ['destructor TFoo.Destroy;', 'begin', ...body, '  inherited;', 'end;'];
+
+    it.each(['FList.Free;', 'flist.free;', 'FreeAndNil(FList);', 'FreeAndNil(Self.FList);', 'FList.DisposeOf;'])(
+      'accepts a field the destructor releases with %s',
+      (release) => {
+        expect(linesFlagged(rule, inClass(constructorOf('TFoo'), destructorWith(release)))).toEqual([]);
+      }
+    );
+
+    it('accepts a field freed in an OnDestroy handler', () => {
+      const destroy = ['procedure TForm1.FormDestroy(Sender: TObject);', 'begin', '  FList.Free;', 'end;'];
+      expect(linesFlagged(rule, inClass(['procedure TForm1.FormCreate(Sender: TObject);'], destroy))).toEqual([]);
+    });
+
+    it('matches generic classes', () => {
+      const destroy = ['destructor TBox<T>.Destroy;', 'begin', '  FList.Free;', 'end;'];
+      expect(linesFlagged(rule, inClass(constructorOf('TBox<T>'), destroy))).toEqual([]);
+    });
+
+    it('still flags a field that is not freed, or only in a comment or another class', () => {
+      expect(linesFlagged(rule, inClass(constructorOf('TFoo'), []))).toEqual([3]);
+      expect(linesFlagged(rule, inClass(constructorOf('TFoo'), destructorWith('FOther.Free; // FList.Free;')))).toEqual([3]);
+      expect(linesFlagged(rule, inClass(constructorOf('TBar'), destructorWith('FList.Free;')))).toEqual([3]);
+    });
+
+    it('still flags a local variable that hides the field', () => {
+      const create = ['procedure TFoo.Load;', 'var', '  FList: TStringList;'];
+      expect(linesFlagged(rule, inClass(create, destructorWith('FList.Free;')))).toEqual([5]);
+    });
+  });
 });
 
 describe('sqlInjection', () => {

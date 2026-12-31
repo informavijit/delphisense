@@ -25,7 +25,7 @@ It ships as a single, self-contained VS Code extension: no external services, no
 | `deepNesting` | Control-flow nesting deeper than the configured max (default 4) |
 | `todoComment` | `TODO` / `FIXME` / `HACK` / `XXX` markers in comments |
 | `longLine` | Lines longer than the configured max (default 120 chars) |
-| `resourceLeakMissingTryFinally` | An object created in a routine without a `try..finally` that frees it |
+| `resourceLeakMissingTryFinally` | An object created in a routine without a `try..finally` that frees it, unless it is a field the class frees when destroyed |
 | `sqlInjection` | SQL text (`SQL.Text`, `SQL.Add`, `CommandText`, `QueryText`) built by concatenating strings with `+` |
 | `hardcodedSecrets` | Passwords, tokens and API keys written as string literals |
 | `tooManyParameters` | A procedure/function header with more than 5 parameters |
