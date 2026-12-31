@@ -4,6 +4,8 @@
  * the whole engine can be reused outside the extension host later (CLI, tests).
  */
 
+import type { DeclaredNamesLookup } from './unitInterface';
+
 export type Severity = 'error' | 'warning' | 'hint';
 
 export interface Finding {
@@ -40,6 +42,8 @@ export interface RoutineInfo {
 export interface ParsedUnit {
   filePath: string;
   lines: string[];             // raw source lines, 1:1 with line numbers - 1
+  cleanLines: string[];        // same shape, with strings and comments blanked out
+  uncommentedLines: string[];  // same shape, with only comments blanked out
   unitName?: string;
   usesClauseUnits: UsesEntry[];
   routines: RoutineInfo[];
@@ -60,6 +64,8 @@ export interface CommentInfo {
 
 export interface RuleContext {
   config: DelphiSenseConfig;
+  /** Names declared by another unit, when its source is available. */
+  declaredNames?: DeclaredNamesLookup;
 }
 
 export interface DelphiSenseConfig {

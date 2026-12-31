@@ -18,7 +18,7 @@ It ships as a single, self-contained VS Code extension: no external services, no
 
 | Rule | What it flags |
 |---|---|
-| `unusedUses` | A unit listed in `uses` but never referenced in the file |
+| `unusedUses` | A project unit listed in `uses` when nothing it declares appears in the file (RTL and third-party units are not checked) |
 | `longMethod` | A procedure/function body longer than the configured max (default 60 lines) |
 | `emptyExceptFinally` | An empty `except` (silently swallowed exception) or empty `finally` block |
 | `deadCodeAfterExit` | A statement that can never execute after `Exit`/`raise`/`Abort` |

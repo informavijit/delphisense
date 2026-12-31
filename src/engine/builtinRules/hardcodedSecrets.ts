@@ -1,5 +1,23 @@
 import { Rule, ParsedUnit, RuleContext, Finding, makeFinding } from '../model';
 
+const SECRET_NAME = '\\b\\w*(?:Password|Secret|Api_?Key|Auth_?Token|Private_?Key|Access_?Key)';
+
+/** `DBPassword := 'value'` */
+const ASSIGNMENT = new RegExp(`${SECRET_NAME}\\w*\\s*:=\\s*'[^']{3,}'`, 'i');
+
+/**
+ * `DB_PASSWORD = 'value';` or `Password: string = 'value'`. The name must end in
+ * the secret word and the value must not contain spaces, so that captions such as
+ * `PasswordLabel = 'Password'` or `SInvalidPassword = 'Wrong password'` don't match.
+ */
+const CONSTANT = new RegExp(
+  `(?:^\\s*(?:const\\s+)?${SECRET_NAME}|${SECRET_NAME}\\s*:\\s*[\\w.]+)\\s*=\\s*'[^'\\s]{3,}'`,
+  'i'
+);
+
+/** `Password=value` inside a string literal */
+const CONNECTION_STRING = /\bPassword\s*=\s*[^;'"]{3,}/i;
+
 /**
  * Flags hardcoded credentials, secret keys, passwords, and API tokens in Delphi source files.
  */
@@ -12,23 +30,16 @@ export const hardcodedSecretsRule: Rule = {
   check(unit: ParsedUnit, ctx: RuleContext): Finding[] {
     if (ctx.config.disabledRules.includes(this.id)) return [];
     const findings: Finding[] = [];
-    const lines = unit.lines;
+    const lines = unit.uncommentedLines;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const trimmed = line.trim();
+      const literals = line.match(/'[^']*'/g) || [];
 
-      // Skip comment-only lines
-      if (trimmed.startsWith('//') || trimmed.startsWith('{') || trimmed.startsWith('(*')) continue;
+      const isSecret =
+        ASSIGNMENT.test(line) || CONSTANT.test(line) || literals.some((literal) => CONNECTION_STRING.test(literal));
 
-      // Check for hardcoded secret assignments
-      // Matches variable names containing Password, Secret, ApiKey, Token, etc. assigned to string literals
-      const assignmentMatch = /\b\w*(Password|Secret|ApiKey|AuthToken|PrivateKey|AccessKey)\w*\s*:=\s*['"]([^'"]{3,})['"]/i.exec(line);
-
-      // Connection string parameters e.g., Password=admin123 inside strings
-      const connStrMatch = /\bPassword\s*=\s*([^;'"]{3,})/i.exec(line);
-
-      if (assignmentMatch || connStrMatch) {
+      if (isSecret) {
         findings.push(
           makeFinding(
             this,

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import { Rule, ParsedUnit, RuleContext, Finding, DelphiSenseConfig } from './model';
 import { analyzeStructure } from './structuralAnalyzer';
 import { loadCustomRules } from './customRules';
+import { createDeclaredNamesLookup } from './unitInterface';
 
 import { unusedUsesRule } from './builtinRules/unusedUses';
 import { longMethodRule } from './builtinRules/longMethod';
@@ -58,7 +59,7 @@ export function analyzeFiles(filePaths: string[], options: AnalysisOptions): Ana
   const start = Date.now();
   const customRules = options.customRulesFilePath ? loadCustomRules(options.customRulesFilePath) : [];
   const allRules = [...BUILTIN_RULES, ...customRules];
-  const ctx: RuleContext = { config: options.config };
+  const ctx: RuleContext = { config: options.config, declaredNames: createDeclaredNamesLookup(filePaths) };
 
   const findings: Finding[] = [];
   const analyzedFiles: string[] = [];
