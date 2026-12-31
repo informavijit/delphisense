@@ -10,7 +10,7 @@ import { generateHtmlReport } from './report';
 import { publishDiagnostics, getDiagnosticCollection } from './diagnostics';
 import { EXAMPLE_CUSTOM_RULES_FILE } from './engine/customRules';
 
-const EXTENSION_VERSION = '1.0.3';
+const EXTENSION_VERSION = '1.0.4';
 
 export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(getDiagnosticCollection());
