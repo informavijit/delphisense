@@ -30,6 +30,9 @@ export const resourceLeakMissingTryFinallyRule: Rule = {
         // Skip common singletons or factory methods that shouldn't be freed immediately
         if (/^(Application|Screen|Printer|Self)$/i.test(varName)) continue;
 
+        // A function that returns the object hands ownership to its caller
+        if (/^Result$/i.test(varName)) continue;
+
         // Scan ahead within the routine to check if `try` appears shortly after
         let protectedByTry = false;
         let freedByFinally = false;

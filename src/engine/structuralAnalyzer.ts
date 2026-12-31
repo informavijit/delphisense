@@ -15,14 +15,16 @@ import { ParsedUnit, RoutineInfo, UsesEntry, CommentInfo } from './model';
  */
 export function analyzeStructure(filePath: string, source: string): ParsedUnit {
   const rawLines = source.split(/\r\n|\r|\n/);
-  const lines = stripStringLiteralsAndComments(rawLines);
+  const { cleanLines, uncommentedLines } = cleanSource(rawLines);
 
   const unit: ParsedUnit = {
     filePath,
     lines: rawLines,
+    cleanLines,
+    uncommentedLines,
     unitName: extractUnitName(rawLines),
-    usesClauseUnits: extractUsesClauses(lines),
-    routines: extractRoutines(lines, rawLines),
+    usesClauseUnits: extractUsesClauses(cleanLines),
+    routines: extractRoutines(cleanLines),
     comments: extractComments(rawLines),
   };
 
@@ -38,18 +40,21 @@ function extractUnitName(lines: string[]): string | undefined {
 }
 
 /**
- * Returns a copy of the lines with string literals and comment bodies
- * blanked out (replaced with spaces of the same length) so downstream
- * regex scans never misfire on text that merely *looks* like code inside
- * a string or a comment. Line length and column positions are preserved.
+ * Returns copies of the lines with comments blanked out (replaced with
+ * spaces of the same length), with and without string literals, so
+ * downstream regex scans never misfire on text that merely *looks* like
+ * code inside a string or a comment. Line length and column positions are
+ * preserved.
  */
-function stripStringLiteralsAndComments(rawLines: string[]): string[] {
-  const result: string[] = [];
+export function cleanSource(rawLines: string[]): { cleanLines: string[]; uncommentedLines: string[] } {
+  const cleanLines: string[] = [];
+  const uncommentedLines: string[] = [];
   let inBlockComment = false;
   let blockCommentChar: '{' | '(*' | null = null;
 
   for (let raw of rawLines) {
     let out = '';
+    let withStrings = '';
     let i = 0;
     let inString = false;
 
@@ -78,6 +83,7 @@ function stripStringLiteralsAndComments(rawLines: string[]): string[] {
       }
 
       if (inString) {
+        withStrings += ' '.repeat(out.length - withStrings.length) + ch;
         out += ' ';
         if (ch === "'") inString = false;
         i += 1;
@@ -86,6 +92,7 @@ function stripStringLiteralsAndComments(rawLines: string[]): string[] {
 
       if (ch === "'") {
         inString = true;
+        withStrings += ' '.repeat(out.length - withStrings.length) + ch;
         out += ' ';
         i += 1;
         continue;
@@ -113,14 +120,16 @@ function stripStringLiteralsAndComments(rawLines: string[]): string[] {
         continue;
       }
 
+      withStrings += ' '.repeat(out.length - withStrings.length) + ch;
       out += ch;
       i += 1;
     }
 
-    result.push(out);
+    cleanLines.push(out);
+    uncommentedLines.push(withStrings.padEnd(raw.length));
   }
 
-  return result;
+  return { cleanLines, uncommentedLines };
 }
 
 function extractUsesClauses(cleanLines: string[]): UsesEntry[] {
@@ -186,63 +195,121 @@ function pushUsesEntries(
   }
 }
 
-const ROUTINE_HEADER = /^\s*(procedure|function|constructor|destructor)\s+([A-Za-z_][\w.]*(?:<[^>]*>)?)\s*(\([^)]*\))?\s*(:\s*[A-Za-z_][\w<>,.\[\]]*)?\s*;/i;
+const ROUTINE_START = /^\s*(?:class\s+)?(?:procedure|function|constructor|destructor)\s/i;
+const ROUTINE_HEADER =
+  /^\s*(?:class\s+)?(procedure|function|constructor|destructor)\s+([A-Za-z_]\w*(?:<[^>]*>)?(?:\.[A-Za-z_]\w*(?:<[^>]*>)?)*)\s*(?:\([^)]*\))?\s*(?::\s*[\w.<>,[\]\s]*?)?\s*;/i;
+const METHOD_IMPLEMENTATION =
+  /^\s*(?:class\s+)?(?:procedure|function|constructor|destructor)\s+[A-Za-z_]\w*(?:<[^>]*>)?\.[A-Za-z_]/i;
+const MAX_HEADER_LINES = 40;
+const MAX_ROUTINE_NESTING = 20;
 
-function extractRoutines(cleanLines: string[], rawLines: string[]): RoutineInfo[] {
+/** Starts of type bodies that close with their own `end`, excluding forward declarations. */
+const TYPE_BODY =
+  /=\s*(?:packed\s+)?(?:record|object|dispinterface|interface(?!\s*;)|class(?!\s*(?:\([^)]*\))?\s*;|\s+of\b))\b|(?::|\bof)\s*(?:packed\s+)?record\b(?!\s*[>,;)])/gi;
+
+interface RoutineHeader {
+  kind: RoutineInfo['kind'];
+  fullName: string;
+  endLine: number;     // index of the line holding the header's closing `;`
+  hasNoBody: boolean;  // `forward` or `external`
+}
+
+function matchRoutineHeader(cleanLines: string[], idx: number): RoutineHeader | undefined {
+  if (!ROUTINE_START.test(cleanLines[idx])) return undefined;
+  const text = cleanLines.slice(idx, idx + MAX_HEADER_LINES).join('\n');
+  const m = ROUTINE_HEADER.exec(text);
+  if (!m) return undefined;
+  return {
+    kind: m[1].toLowerCase() as RoutineInfo['kind'],
+    fullName: m[2],
+    endLine: idx + m[0].split('\n').length - 1,
+    hasNoBody: /^\s*(?:\w+\s*;\s*)*(?:forward|external)\b/i.test(text.slice(m[0].length)),
+  };
+}
+
+/** Finds every routine that has a body, including nested routines and class methods. */
+function extractRoutines(cleanLines: string[]): RoutineInfo[] {
   const routines: RoutineInfo[] = [];
 
-  for (let idx = 0; idx < cleanLines.length; idx++) {
-    const header = cleanLines[idx].match(ROUTINE_HEADER);
-    if (!header) continue;
-
-    const kind = header[1].toLowerCase() as RoutineInfo['kind'];
-    const fullName = header[2];
-    let className: string | undefined;
-    let name = fullName;
-    if (fullName.includes('.')) {
-      const parts = fullName.split('.');
-      className = parts[0];
-      name = parts.slice(1).join('.');
-    }
-
-    // Find the `begin` that opens the body, skipping forward-declarations
-    // (headers followed immediately by `;` with no body — e.g. interface
-    // section declarations, `forward;`, or `external;`).
-    let searchIdx = idx + 1;
-    // Skip past directive-only lines (virtual; override; inline; etc.)
-    // and local var/const/type declaration lines until we hit `begin`,
-    // another routine header, or run out of file.
-    let bodyStart = -1;
-    let sawOnlyDirectivesOrDecls = true;
-    while (searchIdx < cleanLines.length) {
-      const l = cleanLines[searchIdx].trim();
-      if (/^begin\b/i.test(l)) {
-        bodyStart = searchIdx;
-        break;
-      }
-      if (ROUTINE_HEADER.test(cleanLines[searchIdx])) break; // next routine, no body found
-      if (/^(forward|external.*)\s*;\s*$/i.test(l)) { sawOnlyDirectivesOrDecls = false; break; }
-      searchIdx++;
-      if (searchIdx - idx > 400) break; // safety guard
-    }
-
-    if (bodyStart === -1) continue; // forward decl / interface decl — no body to measure
-
-    const bodyEnd = findMatchingEnd(cleanLines, bodyStart);
-    if (bodyEnd === -1) continue;
-
-    routines.push({
-      name,
-      kind,
-      className,
-      startLine: idx + 1,
-      bodyStartLine: bodyStart + 1,
-      bodyEndLine: bodyEnd + 1,
-      bodyLineCount: bodyEnd - bodyStart + 1,
-    });
+  // Routines in a unit's interface section are declarations only.
+  let idx = 0;
+  if (cleanLines.some((l) => /^\s*interface\s*$/i.test(l))) {
+    idx = cleanLines.findIndex((l) => /^\s*implementation\b/i.test(l));
+    if (idx === -1) return routines;
   }
 
-  return routines;
+  let typeDepth = 0;
+  while (idx < cleanLines.length) {
+    const header = matchRoutineHeader(cleanLines, idx);
+    // A qualified name or an unindented header is not a class member, so it
+    // also ends a type body that looks open because `{$IFDEF}` branches each
+    // start one.
+    if (header && (typeDepth === 0 || header.fullName.includes('.') || /^\S/.test(cleanLines[idx]))) {
+      typeDepth = 0;
+      idx = readRoutine(cleanLines, idx, header, routines, 0);
+      continue;
+    }
+    typeDepth = nextTypeDepth(typeDepth, cleanLines[idx]);
+    idx++;
+  }
+
+  return routines.sort((a, b) => a.startLine - b.startLine);
+}
+
+function nextTypeDepth(depth: number, line: string): number {
+  const opens = (line.match(TYPE_BODY) || []).length;
+  if (depth === 0 && opens === 0) return 0;
+  return Math.max(0, depth + opens - (line.match(/\bend\b/gi) || []).length);
+}
+
+/**
+ * Reads the routine whose header is at `idx`, adding it and any routines
+ * nested in its declarations to `routines`. Returns the index to resume at.
+ */
+function readRoutine(
+  cleanLines: string[],
+  idx: number,
+  header: RoutineHeader,
+  routines: RoutineInfo[],
+  nesting: number
+): number {
+  let i = header.endLine + 1;
+  if (header.hasNoBody || nesting > MAX_ROUTINE_NESTING) return i;
+
+  let typeDepth = 0;
+  while (i < cleanLines.length) {
+    const line = cleanLines[i];
+
+    if (typeDepth === 0) {
+      if (/^\s*(begin|asm)\b/i.test(line)) {
+        const bodyEnd = findMatchingEnd(cleanLines, i);
+        if (bodyEnd === -1) return i + 1;
+        const [first, ...rest] = header.fullName.split('.');
+        routines.push({
+          name: rest.length > 0 ? rest.join('.') : first,
+          kind: header.kind,
+          className: rest.length > 0 ? first : undefined,
+          startLine: idx + 1,
+          bodyStartLine: i + 1,
+          bodyEndLine: bodyEnd + 1,
+          bodyLineCount: bodyEnd - i + 1,
+        });
+        return bodyEnd + 1;
+      }
+      if (/^\s*(end|implementation|initialization|finalization)\b/i.test(line)) return i;
+    }
+
+    const inner = matchRoutineHeader(cleanLines, i);
+    if (inner?.fullName.includes('.')) return i; // the next method; this one had no body
+    if (inner && typeDepth === 0) {
+      i = readRoutine(cleanLines, i, inner, routines, nesting + 1);
+      continue;
+    }
+
+    typeDepth = nextTypeDepth(typeDepth, line);
+    i++;
+  }
+  return i;
 }
 
 /**
@@ -255,11 +322,14 @@ function extractRoutines(cleanLines: string[], rawLines: string[]): RoutineInfo[
  */
 function findMatchingEnd(cleanLines: string[], startIdx: number): number {
   let depth = 0;
-  const opens = /\b(begin|case|try|record)\b/gi;
+  const opens = /\b(begin|case|try|record|asm)\b/gi;
   const closes = /\bend\b/gi;
 
   for (let i = startIdx; i < cleanLines.length; i++) {
     const line = cleanLines[i];
+    // Reaching the next method means the blocks don't balance, typically
+    // because `{$IFDEF}` branches each contain a `begin`.
+    if (i > startIdx && METHOD_IMPLEMENTATION.test(line)) return -1;
     let openCount = (line.match(opens) || []).length;
     // `record ... end` where record has no separate `case` — still balances.
     let closeCount = (line.match(closes) || []).length;

@@ -15,12 +15,12 @@ export const tooManyParametersRule: Rule = {
     const findings: Finding[] = [];
     const maxParams = 5;
 
-    const routineHeaderRegex = /^\s*(procedure|function|constructor|destructor)\s+[A-Za-z_][\w.]*\s*\(([^)]+)\)/i;
+    const routineHeaderRegex = 
+      /^[ \t]*(?:class\s+)?(procedure|function|constructor|destructor)\s+[A-Za-z_][\w.]*(?:<[^>]*>)?[\w.]*\s*\(([^)]+)\)/gim;
+    // Headers often span lines, so match against the whole text.
+    const text = unit.cleanLines.join('\n');
 
-    unit.lines.forEach((line, idx) => {
-      const match = routineHeaderRegex.exec(line);
-      if (!match) return;
-
+    for (const match of text.matchAll(routineHeaderRegex)) {
       const paramListStr = match[2];
       // Count individual parameter declarations separated by ';' or ','
       // e.g. (A, B, C: Integer; D: String; E, F: Boolean)
@@ -42,11 +42,11 @@ export const tooManyParametersRule: Rule = {
             this.defaultSeverity,
             `Routine header has ${paramCount} parameters (recommended max: ${maxParams}). Consider grouping parameters into a record or class to adhere to KISS.`,
             unit.filePath,
-            idx + 1
+            text.slice(0, match.index).split('\n').length
           )
         );
       }
-    });
+    }
 
     return findings;
   },

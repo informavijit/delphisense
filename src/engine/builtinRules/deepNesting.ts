@@ -1,10 +1,9 @@
 import { Rule, ParsedUnit, RuleContext, Finding, makeFinding } from '../model';
 
 /**
- * Tracks begin/if/for/while/case/try nesting depth per routine body and
- * flags the point where it exceeds the configured maximum. Uses the same
- * heuristic keyword-counting approach as the structural analyzer's
- * begin/end matcher, scoped to each routine's body range.
+ * Tracks begin/case nesting depth per routine body and flags the point
+ * where it exceeds the configured maximum. `try` and `asm` blocks don't
+ * add a level, but are tracked so that their `end` doesn't remove one.
  */
 export const deepNestingRule: Rule = {
   id: 'deepNesting',
@@ -16,19 +15,18 @@ export const deepNestingRule: Rule = {
     if (ctx.config.disabledRules.includes(this.id)) return [];
     const findings: Finding[] = [];
     const maxDepth = ctx.config.deepNestingMaxDepth;
-    const lines = unit.lines;
+    const lines = unit.cleanLines;
 
     for (const routine of unit.routines) {
-      let depth = 0;
+      const openBlocks: string[] = [];
       let flaggedThisRoutine = false;
 
       for (let i = routine.bodyStartLine - 1; i < routine.bodyEndLine; i++) {
-        const line = stripStringsAndComments(lines[i] || '');
-
-        const opens = (line.match(/\b(begin|case)\b/gi) || []).length;
-        const closes = (line.match(/\bend\b/gi) || []).length;
-
-        depth += opens - closes;
+        for (const [word] of (lines[i] || '').matchAll(/\b(begin|case|try|record|asm|end)\b/gi)) {
+          if (word.toLowerCase() === 'end') openBlocks.pop();
+          else openBlocks.push(word.toLowerCase());
+        }
+        const depth = openBlocks.filter((block) => block === 'begin' || block === 'case').length;
 
         if (depth > maxDepth && !flaggedThisRoutine) {
           const label = routine.className ? `${routine.className}.${routine.name}` : routine.name;
@@ -49,22 +47,3 @@ export const deepNestingRule: Rule = {
     return findings;
   },
 };
-
-function stripStringsAndComments(line: string): string {
-  let out = '';
-  let inString = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inString) {
-      if (ch === "'") inString = false;
-      continue;
-    }
-    if (ch === "'") {
-      inString = true;
-      continue;
-    }
-    if (ch === '/' && line[i + 1] === '/') break;
-    out += ch;
-  }
-  return out;
-}

@@ -28,9 +28,10 @@ export const emptyExceptFinallyRule: Rule = {
       let hasContent = false;
       // Content on the same line after the keyword (rare but possible).
       const rest = trimmed.slice(keyword.length).trim();
-      if (rest.length > 0 && !/^end\b/i.test(rest)) hasContent = true;
+      const closedOnSameLine = /^end\b/i.test(rest);
+      if (rest.length > 0 && !closedOnSameLine) hasContent = true;
 
-      while (j < lines.length) {
+      while (!closedOnSameLine && j < lines.length) {
         const l = stripComment(lines[j]).trim();
         if (/^end\b/i.test(l)) break;
         if (l.length > 0) {

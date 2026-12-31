@@ -1,48 +1,48 @@
 import { Rule, ParsedUnit, RuleContext, Finding, makeFinding } from '../model';
 
 /**
- * Flags units listed in a `uses` clause that are never referenced as an
- * identifier anywhere else in the file. This is a heuristic (it cannot see
- * cross-unit initialization side effects), so it stays a Hint, not a Warning.
+ * Flags units in a `uses` clause when nothing they declare appears in the file.
+ *
+ * This needs the other unit's source, so it only judges units in the analyzed
+ * project or beside the file. RTL and third-party units are left alone: code
+ * uses their symbols without naming the unit, so there is nothing to go on.
+ * Still a heuristic, so it stays a Hint, not a Warning.
  */
 export const unusedUsesRule: Rule = {
   id: 'unusedUses',
-  description: 'Unit listed in uses clause but never referenced in the file.',
+  description: 'Unit listed in uses clause but nothing it declares is used in the file.',
   category: 'Code Smell',
   defaultSeverity: 'hint',
 
   check(unit: ParsedUnit, ctx: RuleContext): Finding[] {
     if (ctx.config.disabledRules.includes(this.id)) return [];
     const findings: Finding[] = [];
-    const fullText = unit.lines.join('\n');
+    if (!ctx.declaredNames) return findings;
+
+    const code = unit.cleanLines.join('\n').replace(/^[ \t]*uses\b[^;]*;/gim, '');
+    const identifiers = new Set((code.match(/[A-Za-z_]\w*/g) || []).map((s) => s.toLowerCase()));
 
     for (const entry of unit.usesClauseUnits) {
-      // Only check the short unit name (last segment after a dot, e.g.
-      // System.SysUtils -> SysUtils) since that's how code typically
-      // refers to symbols from it, and how the unit itself is renamed
-      // once mapped through 'in' redirection.
-      const shortName = entry.name.split('.').pop() as string;
-      const pattern = new RegExp(`\\b${escapeRegExp(shortName)}\\b`, 'g');
-      const occurrences = fullText.match(pattern) || [];
+      // A program lists its units to compile them in, not only to refer to them.
+      if (entry.section === 'program') continue;
 
-      // One occurrence = only the uses-clause mention itself.
-      if (occurrences.length <= 1) {
-        findings.push(
-          makeFinding(
-            this,
-            this.defaultSeverity,
-            `Unit '${entry.name}' is listed in uses but does not appear to be used.`,
-            unit.filePath,
-            entry.line
-          )
-        );
-      }
+      const names = ctx.declaredNames(entry.name, unit.filePath);
+      if (!names) continue;
+
+      const shortName = (entry.name.split('.').pop() as string).toLowerCase();
+      if (identifiers.has(shortName) || [...names].some((name) => identifiers.has(name))) continue;
+
+      findings.push(
+        makeFinding(
+          this,
+          this.defaultSeverity,
+          `Unit '${entry.name}' is listed in uses but does not appear to be used.`,
+          unit.filePath,
+          entry.line
+        )
+      );
     }
 
     return findings;
   },
 };
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
