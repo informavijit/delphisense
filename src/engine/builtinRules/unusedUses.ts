@@ -17,7 +17,7 @@ export const unusedUsesRule: Rule = {
   check(unit: ParsedUnit, ctx: RuleContext): Finding[] {
     if (ctx.config.disabledRules.includes(this.id)) return [];
     const findings: Finding[] = [];
-    if (!ctx.declaredNames) return findings;
+    if (!ctx.unitInterface) return findings;
 
     const code = unit.cleanLines.join('\n').replace(/^[ \t]*uses\b[^;]*;/gim, '');
     const identifiers = new Set((code.match(/[A-Za-z_]\w*/g) || []).map((s) => s.toLowerCase()));
@@ -26,11 +26,11 @@ export const unusedUsesRule: Rule = {
       // A program lists its units to compile them in, not only to refer to them.
       if (entry.section === 'program') continue;
 
-      const names = ctx.declaredNames(entry.name, unit.filePath);
-      if (!names) continue;
+      const declared = ctx.unitInterface(entry.name, unit.filePath);
+      if (!declared || declared.mayBeNeededAnyway) continue;
 
       const shortName = (entry.name.split('.').pop() as string).toLowerCase();
-      if (identifiers.has(shortName) || [...names].some((name) => identifiers.has(name))) continue;
+      if (identifiers.has(shortName) || [...declared.names].some((name) => identifiers.has(name))) continue;
 
       findings.push(
         makeFinding(

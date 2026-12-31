@@ -4,7 +4,7 @@
  * the whole engine can be reused outside the extension host later (CLI, tests).
  */
 
-import type { DeclaredNamesLookup } from './unitInterface';
+import type { UnitInterfaceLookup } from './unitInterface';
 
 export type Severity = 'error' | 'warning' | 'hint';
 
@@ -64,8 +64,8 @@ export interface CommentInfo {
 
 export interface RuleContext {
   config: DelphiSenseConfig;
-  /** Names declared by another unit, when its source is available. */
-  declaredNames?: DeclaredNamesLookup;
+  /** What another unit declares, when its source is available. */
+  unitInterface?: UnitInterfaceLookup;
 }
 
 export interface DelphiSenseConfig {

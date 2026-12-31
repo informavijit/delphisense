@@ -65,9 +65,10 @@ describe('analyzeFiles', () => {
     lib('Used');
     lib('Idle');
     lib('SideEffects', 'initialization');
+    lib('ClassSetup', 'class constructor TFoo.Create;\nbegin\nend;');
     const main = write(
       'Main.pas',
-      'unit Main;\ninterface\nuses System.SysUtils, Used, Idle, SideEffects;\nimplementation\ninitialization\n  UsedGo;\nend.'
+      'unit Main;\ninterface\nuses System.SysUtils, Used, Idle, SideEffects, ClassSetup;\nimplementation\ninitialization\n  UsedGo;\nend.'
     );
     const { findings } = analyzeFiles([main], { config: DEFAULT_CONFIG });
     expect(findings.map((f) => f.message)).toEqual(["Unit 'Idle' is listed in uses but does not appear to be used."]);
